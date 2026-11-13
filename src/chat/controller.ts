@@ -93,7 +93,12 @@ export class ChatController {
     void this.subscribe()
   }
 
-  async sendPrompt(text: string, context?: EditorContext, attachments?: Attachment[]): Promise<void> {
+  async sendPrompt(
+    text: string,
+    context?: EditorContext,
+    attachments?: Attachment[],
+    delivery: "steer" | "queue" = "steer",
+  ): Promise<void> {
     if (!this.sessionId) {
       const created = await this.createSession()
       if (!created) {
@@ -108,19 +113,20 @@ export class ChatController {
       this.emit({ type: "session", sessionId: created, messages: [], sessions })
     }
     const files = (attachments ?? []).map((a) => ({ uri: a.url, name: a.filename }))
+    const wasBusy = this.busy
     this.log(
       `[prompt] session=${this.sessionId} chars=${text.length} files=${files.length} ` +
-        `context=${context ? formatReference(context) : "none"}`,
+        `context=${context ? formatReference(context) : "none"} delivery=${delivery}`,
     )
     this.setBusy(true)
     try {
-      await this.api.prompt(this.sessionId, { text: this.buildPrompt(text, context), files })
+      await this.api.prompt(this.sessionId, { text: this.buildPrompt(text, context), files, delivery })
       this.log("[prompt] accepted")
       await this.reloadMessages()
     } catch (err: any) {
       this.log(`[prompt] failed: ${String(err?.message ?? err)}`)
       this.emit({ type: "error", message: this.errorMessage(err) })
-      this.setBusy(false)
+      if (!wasBusy) this.setBusy(false)
     } finally {
       await this.loadDiffs()
       await this.loadForms()

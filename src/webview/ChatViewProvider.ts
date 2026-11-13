@@ -107,11 +107,17 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         const fresh = getEditorContext()
         if (fresh) this.lastContext = fresh
         const context = msg.includeContext ? (fresh ?? this.lastContext) : undefined
-        void this.controller?.sendPrompt(msg.text, context, msg.files)
+        void this.controller?.sendPrompt(msg.text, context, msg.files, msg.delivery)
         break
       }
       case "pickFiles":
         void this.pickFiles()
+        break
+      case "listFiles":
+        void this.listFiles()
+        break
+      case "attachFile":
+        void this.attachFile(msg.path)
         break
       case "abort":
         void this.controller?.abort()
@@ -178,6 +184,36 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     })
     if (title === undefined) return
     await this.controller?.renameSession(sessionId, title)
+  }
+
+  private async listFiles(): Promise<void> {
+    const folders = vscode.workspace.workspaceFolders
+    if (!folders || folders.length === 0) {
+      this.post({ type: "files", files: [] })
+      return
+    }
+    try {
+      const uris = await vscode.workspace.findFiles(
+        "**/*",
+        "**/{node_modules,.git,.hg,.svn,dist,out,build,coverage,vendor,target,.next,.cache}/**",
+        5000,
+      )
+      const files = uris.map((u) => vscode.workspace.asRelativePath(u, false)).sort()
+      this.post({ type: "files", files })
+    } catch {
+      this.post({ type: "files", files: [] })
+    }
+  }
+
+  private async attachFile(relPath: string): Promise<void> {
+    const folders = vscode.workspace.workspaceFolders
+    if (!folders || folders.length === 0) return
+    try {
+      const uri = vscode.Uri.joinPath(folders[0].uri, relPath)
+      this.post({ type: "attachments", files: [toAttachment(uri)] })
+    } catch {
+      // ignore invalid paths
+    }
   }
 
   private async pickFiles(): Promise<void> {
@@ -307,6 +343,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     <div id="status" class="hidden"></div>
 
     <footer id="composer">
+      <div id="mention-popup" class="hidden"></div>
       <div id="attachments" class="hidden"></div>
       <textarea id="input" rows="3" placeholder="Ask OpenCode… (Enter to send, Shift+Enter for newline)"></textarea>
       <div class="composer-actions">

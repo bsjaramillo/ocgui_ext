@@ -383,12 +383,47 @@ a {
 }
 
 #composer {
+  position: relative;
   border-top: 1px solid var(--vscode-panel-border);
   padding: 6px;
   background: var(--vscode-sideBar-background);
   display: flex;
   flex-direction: column;
   gap: 6px;
+}
+
+#mention-popup {
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  bottom: 100%;
+  z-index: 20;
+  max-height: 220px;
+  overflow-y: auto;
+  margin-bottom: 2px;
+  border: 1px solid var(--vscode-panel-border);
+  border-radius: var(--oc-radius);
+  background: var(--vscode-editorWidget-background, var(--vscode-sideBar-background));
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+}
+
+#mention-popup.hidden {
+  display: none !important;
+}
+
+.mention-item {
+  padding: 3px 8px;
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mention-item.active,
+.mention-item:hover {
+  background: var(--vscode-list-activeSelectionBackground);
+  color: var(--vscode-list-activeSelectionForeground);
 }
 
 #input {

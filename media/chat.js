@@ -18,6 +18,8 @@
     permissions: [],
     model: "",
     attachments: [],
+    files: [],
+    filesRequested: false,
     showThinking: persisted.showThinking === true,
   }
 
@@ -47,6 +49,7 @@
     input: document.getElementById("input"),
     attach: document.getElementById("attach"),
     attachments: document.getElementById("attachments"),
+    mentionPopup: document.getElementById("mention-popup"),
     send: document.getElementById("send"),
     stop: document.getElementById("stop"),
   }
@@ -55,6 +58,7 @@
   vscode.postMessage({ type: "ready" })
 
   let lastFormsSig = ""
+  let mention = null
 
   function handle(msg) {
     switch (msg.type) {
@@ -105,6 +109,11 @@
       case "forms":
         state.forms = msg.forms || []
         renderForms()
+        break
+      case "files":
+        state.files = msg.files || []
+        state.filesRequested = true
+        renderMention()
         break
       case "context":
         state.context = msg.context
@@ -683,9 +692,11 @@
   }
 
   function renderBusy() {
-    els.send.classList.toggle("hidden", state.busy)
     els.stop.classList.toggle("hidden", !state.busy)
     els.thinking.classList.toggle("hidden", !state.busy)
+    els.input.placeholder = state.busy
+      ? "Steer the current turn… (Enter to send, Shift+Enter for newline)"
+      : "Ask OpenCode… (Enter to send, Shift+Enter for newline)"
   }
 
   function renderThinkingToggle() {
@@ -911,11 +922,85 @@
     return s.length > n ? s.slice(0, n) + "\n… (truncated)" : s
   }
 
+  // ---- file mentions (@) ----
+
+  function ensureFiles() {
+    if (state.filesRequested) return
+    state.filesRequested = true
+    vscode.postMessage({ type: "listFiles" })
+  }
+
+  function currentMention() {
+    const value = els.input.value
+    const caret = els.input.selectionStart == null ? value.length : els.input.selectionStart
+    let start = caret
+    while (start > 0 && !/\s/.test(value[start - 1])) start--
+    const token = value.slice(start, caret)
+    if (!token.startsWith("@")) return null
+    return { start, end: caret, query: token.slice(1) }
+  }
+
+  function updateMention() {
+    const m = currentMention()
+    if (!m) {
+      mention = null
+      els.mentionPopup.classList.add("hidden")
+      return
+    }
+    ensureFiles()
+    const q = m.query.toLowerCase()
+    const matches = state.files.filter((f) => f.toLowerCase().includes(q)).slice(0, 50)
+    mention = { start: m.start, end: m.end, query: m.query, index: 0, matches }
+    renderMention()
+  }
+
+  function renderMention() {
+    if (!mention) {
+      els.mentionPopup.classList.add("hidden")
+      return
+    }
+    const q = mention.query.toLowerCase()
+    mention.matches = state.files.filter((f) => f.toLowerCase().includes(q)).slice(0, 50)
+    if (mention.index >= mention.matches.length) mention.index = 0
+    els.mentionPopup.innerHTML = ""
+    if (mention.matches.length === 0) {
+      els.mentionPopup.classList.add("hidden")
+      return
+    }
+    els.mentionPopup.classList.remove("hidden")
+    mention.matches.forEach((file, i) => {
+      const row = document.createElement("div")
+      row.className = "mention-item" + (i === mention.index ? " active" : "")
+      row.textContent = file
+      row.addEventListener("mousedown", (e) => {
+        e.preventDefault()
+        selectMention(file)
+      })
+      els.mentionPopup.appendChild(row)
+    })
+  }
+
+  function selectMention(file) {
+    if (!mention) return
+    const value = els.input.value
+    const before = value.slice(0, mention.start)
+    const after = value.slice(mention.end)
+    const insert = "@" + file + " "
+    els.input.value = before + insert + after
+    const caret = (before + insert).length
+    els.input.setSelectionRange(caret, caret)
+    mention = null
+    els.mentionPopup.classList.add("hidden")
+    autoGrow()
+    els.input.focus()
+    vscode.postMessage({ type: "attachFile", path: file })
+  }
+
   // ---- composer ----
 
   function send() {
     const text = els.input.value.trim()
-    if ((!text && state.attachments.length === 0) || state.busy) return
+    if (!text && state.attachments.length === 0) return
     vscode.postMessage({
       type: "send",
       text,
@@ -924,6 +1009,8 @@
     })
     els.input.value = ""
     state.attachments = []
+    mention = null
+    els.mentionPopup.classList.add("hidden")
     renderAttachments()
     autoGrow()
   }
@@ -937,12 +1024,41 @@
   els.attach.addEventListener("click", () => vscode.postMessage({ type: "pickFiles" }))
   els.stop.addEventListener("click", () => vscode.postMessage({ type: "abort" }))
   els.input.addEventListener("keydown", (e) => {
+    if (mention && mention.matches && mention.matches.length > 0) {
+      if (e.key === "ArrowDown") {
+        e.preventDefault()
+        mention.index = (mention.index + 1) % mention.matches.length
+        renderMention()
+        return
+      }
+      if (e.key === "ArrowUp") {
+        e.preventDefault()
+        mention.index = (mention.index - 1 + mention.matches.length) % mention.matches.length
+        renderMention()
+        return
+      }
+      if (e.key === "Enter" || e.key === "Tab") {
+        e.preventDefault()
+        selectMention(mention.matches[mention.index])
+        return
+      }
+      if (e.key === "Escape") {
+        e.preventDefault()
+        mention = null
+        els.mentionPopup.classList.add("hidden")
+        return
+      }
+    }
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault()
       send()
     }
   })
-  els.input.addEventListener("input", autoGrow)
+  els.input.addEventListener("input", () => {
+    autoGrow()
+    updateMention()
+  })
+  els.input.addEventListener("click", updateMention)
   els.newSession.addEventListener("click", () => vscode.postMessage({ type: "newSession" }))
   els.renameSession.addEventListener("click", () => {
     if (!state.sessionId) return

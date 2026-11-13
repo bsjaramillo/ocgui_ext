@@ -260,10 +260,10 @@ export class OpenCodeApi {
 
   async prompt(
     sessionID: string,
-    input: { text: string; files?: FileAttachmentInput[] },
+    input: { text: string; files?: FileAttachmentInput[]; delivery?: "steer" | "queue" },
   ): Promise<void> {
     await this.request("POST", `/api/session/${encodeURIComponent(sessionID)}/prompt`, {
-      body: { text: input.text, files: input.files },
+      body: { text: input.text, files: input.files, delivery: input.delivery },
     })
   }
 

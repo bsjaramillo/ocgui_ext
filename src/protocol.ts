@@ -91,6 +91,7 @@ export type ServerMessage =
   | { type: "sessions"; sessions: SessionSummary[] }
   | { type: "diffs"; diffs: FileDiffInfo[] }
   | { type: "forms"; forms: FormInfo[] }
+  | { type: "files"; files: string[] }
   | { type: "event"; event: any }
   | { type: "context"; context?: EditorContext }
   | { type: "busy"; busy: boolean }
@@ -100,8 +101,10 @@ export type ServerMessage =
 
 export type ClientMessage =
   | { type: "ready" }
-  | { type: "send"; text: string; includeContext: boolean; files?: Attachment[] }
+  | { type: "send"; text: string; includeContext: boolean; files?: Attachment[]; delivery?: "steer" | "queue" }
   | { type: "pickFiles" }
+  | { type: "listFiles" }
+  | { type: "attachFile"; path: string }
   | { type: "abort" }
   | { type: "newSession" }
   | { type: "switchSession"; sessionId: string }

@@ -11,6 +11,8 @@ OpenCode GUI talks to a locally running OpenCode server, so you get the full age
 - **Native chat panel** in the Activity Bar (`OpenChat` icon).
 - **Editor context**: the active file, cursor line and selection are attached automatically, or as an explicit `@path#Lx-y` reference.
 - **Attach files**: click the 📎 button in the composer to attach any files; they are sent to the model as real file parts.
+- **Mention files with `@`**: type `@` in the composer to autocomplete and attach a workspace file.
+- **Steer while working**: keep sending messages during a turn; they are injected into the current turn.
 - **Sessions**: list, create, switch, rename and delete sessions. Only sessions from the current workspace are shown.
 - **Models & agents**: pick a model (grouped by provider) and an agent per session.
 - **Thinking**: a live indicator while the model works, plus a toggle to show or hide the model's reasoning.

@@ -2,6 +2,13 @@
 
 All notable changes to the OpenChat extension are documented here.
 
+## [0.3.0] - 2026-11-13
+
+### Added
+
+- Send messages while the model is working. They are delivered as a `steer` to the current turn, and the Send button stays available next to Stop.
+- Mention files with `@` in the composer: an autocomplete list of workspace files, and the selected file is attached to the message (like the paperclip).
+
 ## [0.2.2] - 2026-10-30
 
 ### Fixed
