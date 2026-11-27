@@ -17,6 +17,9 @@
     status: "starting",
     permissions: [],
     model: "",
+    agent: "",
+    queue: [],
+    delivery: persisted.delivery === "queue" ? "queue" : "steer",
     attachments: [],
     files: [],
     filesRequested: false,
@@ -45,9 +48,11 @@
     contextLabel: document.getElementById("context-label"),
     includeContext: document.getElementById("include-context"),
     messages: document.getElementById("messages"),
+    queue: document.getElementById("queue"),
     status: document.getElementById("status"),
     input: document.getElementById("input"),
     attach: document.getElementById("attach"),
+    deliverySelect: document.getElementById("delivery-select"),
     attachments: document.getElementById("attachments"),
     mentionPopup: document.getElementById("mention-popup"),
     send: document.getElementById("send"),
@@ -73,14 +78,16 @@
         state.models = msg.models || []
         state.context = msg.context
         state.model = msg.model || ""
+        state.agent = msg.agent || ""
         state.messages = (msg.messages || []).map(normalize)
         renderSessions()
         renderAgents()
         renderModels()
-        restoreSelection(msg)
+        applySelection()
         renderContext()
         renderThinkingToggle()
         renderMessages(true)
+        renderQueue()
         break
       case "session":
         state.sessionId = msg.sessionId
@@ -88,15 +95,24 @@
         state.messages = (msg.messages || []).map(normalize)
         state.attachments = []
         state.forms = []
+        state.queue = []
+        state.model = msg.model || ""
+        state.agent = msg.agent || ""
         lastFormsSig = ""
         els.messages.querySelectorAll(".form-card").forEach((el) => el.remove())
         renderAttachments()
         renderSessions()
+        applySelection()
         renderMessages(true)
+        renderQueue()
         break
       case "messages":
         state.messages = (msg.messages || []).map(normalize)
         renderMessages(false)
+        break
+      case "queue":
+        state.queue = msg.items || []
+        renderQueue()
         break
       case "sessions":
         state.sessions = msg.sessions || []
@@ -694,9 +710,13 @@
   function renderBusy() {
     els.stop.classList.toggle("hidden", !state.busy)
     els.thinking.classList.toggle("hidden", !state.busy)
-    els.input.placeholder = state.busy
-      ? "Steer the current turn… (Enter to send, Shift+Enter for newline)"
-      : "Ask OpenCode… (Enter to send, Shift+Enter for newline)"
+    if (!state.busy) {
+      els.input.placeholder = "Ask OpenCode… (Enter to send, Shift+Enter for newline)"
+    } else if (state.delivery === "queue") {
+      els.input.placeholder = "Queue a message for after this turn… (Enter to send)"
+    } else {
+      els.input.placeholder = "Steer the current turn… (Enter to send)"
+    }
   }
 
   function renderThinkingToggle() {
@@ -751,6 +771,40 @@
       chip.appendChild(rm)
       els.attachments.appendChild(chip)
     })
+  }
+
+  function renderQueue() {
+    if (!els.queue) return
+    els.queue.innerHTML = ""
+    const items = state.queue || []
+    els.queue.classList.toggle("hidden", items.length === 0)
+    for (const item of items) {
+      const row = document.createElement("div")
+      row.className = "queue-item"
+      const badge = document.createElement("span")
+      badge.className = "queue-badge " + item.delivery
+      badge.textContent = item.delivery === "steer" ? "steer" : "queued"
+      badge.title =
+        item.delivery === "steer"
+          ? "Will be injected into the current turn"
+          : "Will be sent after the current turn"
+      const text = document.createElement("span")
+      text.className = "queue-text"
+      const files = item.files && item.files.length ? "  📎 " + item.files.join(", ") : ""
+      text.textContent = (item.text || "(no text)") + files
+      text.title = text.textContent
+      const remove = document.createElement("button")
+      remove.className = "queue-remove"
+      remove.textContent = "×"
+      remove.title = "Remove from the queue"
+      remove.addEventListener("click", () =>
+        vscode.postMessage({ type: "cancelQueued", id: item.id }),
+      )
+      row.appendChild(badge)
+      row.appendChild(text)
+      row.appendChild(remove)
+      els.queue.appendChild(row)
+    }
   }
 
   function renderSessions() {
@@ -809,26 +863,29 @@
     }
   }
 
-  function restoreSelection(msg) {
-    const model = persisted.model || msg.model
-    const agent = persisted.agent || msg.agent
-    if (model && selectValue(els.modelSelect, model) && persisted.model) {
-      vscode.postMessage({ type: "setModel", model })
+  function applySelection() {
+    if (state.model) {
+      ensureOption(els.modelSelect, state.model)
+      els.modelSelect.value = state.model
+    } else {
+      els.modelSelect.value = ""
     }
-    if (agent && selectValue(els.agentSelect, agent) && persisted.agent) {
-      vscode.postMessage({ type: "setAgent", agent })
+    if (state.agent) {
+      ensureOption(els.agentSelect, state.agent)
+      els.agentSelect.value = state.agent
+    } else {
+      els.agentSelect.value = ""
     }
   }
 
-  function selectValue(select, value) {
-    if (!value) return false
+  function ensureOption(select, value) {
     for (const opt of select.options) {
-      if (opt.value === value) {
-        select.value = value
-        return true
-      }
+      if (opt.value === value) return
     }
-    return false
+    const opt = document.createElement("option")
+    opt.value = value
+    opt.textContent = value
+    select.appendChild(opt)
   }
 
   function persistState(patch) {
@@ -867,35 +924,205 @@
   // ---- markdown ----
 
   function renderMarkdown(src) {
-    const blocks = []
-    let text = String(src || "")
-    text = text.replace(/```(\w*)\n?([\s\S]*?)```/g, (m, lang, code) => {
-      const id = blocks.length
-      blocks.push({ lang, code })
+    const codeBlocks = []
+    let text = String(src || "").replace(/\r\n?/g, "\n")
+    text = text.replace(/```([^\n`]*)\n?([\s\S]*?)```/g, (m, lang, code) => {
+      const id = codeBlocks.length
+      codeBlocks.push({ lang: lang.trim(), code })
       return "\u0000CODE" + id + "\u0000"
     })
 
-    let html = escapeHtml(text)
+    const lines = text.split("\n")
+    const out = []
+    let i = 0
+
+    while (i < lines.length) {
+      const line = lines[i]
+
+      if (!line.trim()) {
+        i++
+        continue
+      }
+
+      const codeMatch = /^\u0000CODE(\d+)\u0000$/.exec(line.trim())
+      if (codeMatch) {
+        out.push(renderCodeBlock(codeBlocks[Number(codeMatch[1])]))
+        i++
+        continue
+      }
+
+      const heading = /^(#{1,6})\s+(.*?)\s*#*\s*$/.exec(line)
+      if (heading) {
+        const level = heading[1].length
+        out.push("<h" + level + ">" + inlineMarkdown(heading[2]) + "</h" + level + ">")
+        i++
+        continue
+      }
+
+      if (/^\s{0,3}([-*_])(?:\s*\1){2,}\s*$/.test(line)) {
+        out.push("<hr/>")
+        i++
+        continue
+      }
+
+      if (/^\s*>/.test(line)) {
+        const quoted = []
+        while (i < lines.length && /^\s*>/.test(lines[i])) {
+          quoted.push(lines[i].replace(/^\s*>\s?/, ""))
+          i++
+        }
+        out.push("<blockquote>" + renderMarkdown(quoted.join("\n")) + "</blockquote>")
+        continue
+      }
+
+      if (line.includes("|") && i + 1 < lines.length && isTableSeparator(lines[i + 1])) {
+        const header = splitTableRow(line)
+        const aligns = splitTableRow(lines[i + 1]).map(tableAlign)
+        i += 2
+        const rows = []
+        while (i < lines.length && lines[i].trim() && lines[i].includes("|")) {
+          rows.push(splitTableRow(lines[i]))
+          i++
+        }
+        out.push(renderTable(header, aligns, rows))
+        continue
+      }
+
+      if (/^\s*([-*+]|\d+[.)])\s+/.test(line)) {
+        const ordered = /^\s*\d+[.)]\s+/.test(line)
+        const items = []
+        while (i < lines.length && /^\s*([-*+]|\d+[.)])\s+/.test(lines[i])) {
+          items.push(lines[i].replace(/^\s*([-*+]|\d+[.)])\s+/, ""))
+          i++
+        }
+        const tag = ordered ? "ol" : "ul"
+        out.push(
+          "<" +
+            tag +
+            ">" +
+            items.map((item) => "<li>" + inlineMarkdown(item) + "</li>").join("") +
+            "</" +
+            tag +
+            ">",
+        )
+        continue
+      }
+
+      const para = []
+      while (i < lines.length && lines[i].trim() && !isBlockStart(lines, i)) {
+        para.push(lines[i])
+        i++
+      }
+      if (para.length) {
+        out.push("<p>" + inlineMarkdown(para.join("\n")).replace(/\n/g, "<br/>") + "</p>")
+      } else {
+        out.push("<p>" + inlineMarkdown(line) + "</p>")
+        i++
+      }
+    }
+
+    return out
+      .join("\n")
+      .replace(/\u0000CODE(\d+)\u0000/g, (m, id) => renderCodeBlock(codeBlocks[Number(id)]))
+  }
+
+  function isBlockStart(lines, index) {
+    const line = lines[index]
+    if (/^\s*\u0000CODE\d+\u0000\s*$/.test(line)) return true
+    if (/^#{1,6}\s+/.test(line)) return true
+    if (/^\s{0,3}([-*_])(?:\s*\1){2,}\s*$/.test(line)) return true
+    if (/^\s*>/.test(line)) return true
+    if (/^\s*([-*+]|\d+[.)])\s+/.test(line)) return true
+    if (line.includes("|") && index + 1 < lines.length && isTableSeparator(lines[index + 1])) {
+      return true
+    }
+    return false
+  }
+
+  function inlineMarkdown(value) {
+    let html = escapeHtml(value)
     html = html.replace(/`([^`\n]+)`/g, '<code class="inline">$1</code>')
-    html = html.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+    html = html.replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>")
+    html = html.replace(/__([^_\n]+)__/g, "<strong>$1</strong>")
+    html = html.replace(/~~([^~\n]+)~~/g, "<del>$1</del>")
     html = html.replace(/(^|[^*])\*([^*\n]+)\*/g, "$1<em>$2</em>")
-    html = html.replace(/^######\s+(.*)$/gm, "<h6>$1</h6>")
-    html = html.replace(/^#####\s+(.*)$/gm, "<h5>$1</h5>")
-    html = html.replace(/^####\s+(.*)$/gm, "<h4>$1</h4>")
-    html = html.replace(/^###\s+(.*)$/gm, "<h3>$1</h3>")
-    html = html.replace(/^##\s+(.*)$/gm, "<h2>$1</h2>")
-    html = html.replace(/^#\s+(.*)$/gm, "<h1>$1</h1>")
+    html = html.replace(/(^|[^_\w])_([^_\n]+)_/g, "$1<em>$2</em>")
     html = html.replace(
-      /\[([^\]]+)\]\((https?:[^)]+)\)/g,
+      /\[([^\]]+)\]\((https?:[^)\s]+)\)/g,
       '<a href="$2" target="_blank" rel="noopener">$1</a>',
     )
     html = html.replace(
       /@([\w./\\-]+)#L(\d+)(?:-(\d+))?/g,
-      (m, p, a) => '<span class="file-link" data-path="' + p + '" data-line="' + a + '">' + m + "</span>",
+      (m, p, a) =>
+        '<span class="file-link" data-path="' + p + '" data-line="' + a + '">' + m + "</span>",
     )
-    html = html.replace(/\n/g, "<br/>")
-    html = html.replace(/\u0000CODE(\d+)\u0000/g, (m, i) => renderCodeBlock(blocks[Number(i)]))
     return html
+  }
+
+  function splitTableRow(line) {
+    let value = line.trim()
+    if (value.startsWith("|")) value = value.slice(1)
+    if (value.endsWith("|")) value = value.slice(0, -1)
+    const cells = []
+    let current = ""
+    let inCode = false
+    for (const char of value) {
+      if (char === "`") inCode = !inCode
+      if (char === "|" && !inCode) {
+        cells.push(current.trim())
+        current = ""
+      } else {
+        current += char
+      }
+    }
+    cells.push(current.trim())
+    return cells
+  }
+
+  function isTableSeparator(line) {
+    if (!line || !line.includes("-")) return false
+    const cells = splitTableRow(line)
+    return cells.length > 0 && cells.every((cell) => /^:?-{1,}:?$/.test(cell))
+  }
+
+  function tableAlign(cell) {
+    const left = cell.startsWith(":")
+    const right = cell.endsWith(":")
+    if (left && right) return "center"
+    if (right) return "right"
+    if (left) return "left"
+    return ""
+  }
+
+  function renderTable(header, aligns, rows) {
+    const head = header
+      .map(
+        (cell, index) =>
+          "<th" + alignClass(aligns[index]) + ">" + inlineMarkdown(cell) + "</th>",
+      )
+      .join("")
+    const body = rows
+      .map((row) => {
+        const cells = header
+          .map(
+            (_, index) =>
+              "<td" + alignClass(aligns[index]) + ">" + inlineMarkdown(row[index] || "") + "</td>",
+          )
+          .join("")
+        return "<tr>" + cells + "</tr>"
+      })
+      .join("")
+    return (
+      '<div class="table-wrap"><table><thead><tr>' +
+      head +
+      "</tr></thead><tbody>" +
+      body +
+      "</tbody></table></div>"
+    )
+  }
+
+  function alignClass(align) {
+    return align ? ' class="align-' + align + '"' : ""
   }
 
   function renderCodeBlock(block) {
@@ -1006,6 +1233,7 @@
       text,
       includeContext: state.includeContext,
       files: state.attachments,
+      delivery: state.delivery,
     })
     els.input.value = ""
     state.attachments = []
@@ -1022,6 +1250,12 @@
 
   els.send.addEventListener("click", send)
   els.attach.addEventListener("click", () => vscode.postMessage({ type: "pickFiles" }))
+  els.deliverySelect.value = state.delivery
+  els.deliverySelect.addEventListener("change", () => {
+    state.delivery = els.deliverySelect.value === "queue" ? "queue" : "steer"
+    persistState({ delivery: state.delivery })
+    renderBusy()
+  })
   els.stop.addEventListener("click", () => vscode.postMessage({ type: "abort" }))
   els.input.addEventListener("keydown", (e) => {
     if (mention && mention.matches && mention.matches.length > 0) {
@@ -1092,12 +1326,11 @@
     vscode.postMessage({ type: "switchSession", sessionId: els.sessionSelect.value }),
   )
   els.agentSelect.addEventListener("change", () => {
-    persistState({ agent: els.agentSelect.value })
+    state.agent = els.agentSelect.value
     vscode.postMessage({ type: "setAgent", agent: els.agentSelect.value })
   })
   els.modelSelect.addEventListener("change", () => {
     state.model = els.modelSelect.value
-    persistState({ model: els.modelSelect.value })
     vscode.postMessage({ type: "setModel", model: els.modelSelect.value })
     renderUsage()
   })

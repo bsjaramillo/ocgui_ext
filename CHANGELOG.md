@@ -2,6 +2,17 @@
 
 All notable changes to the OpenChat extension are documented here.
 
+## [0.4.0] - 2026-11-27
+
+### Added
+
+- Queued messages are visible above the composer while OpenCode is working, with their delivery mode (`steer` / `queued`) and a button to remove them. A new delivery selector chooses between *Steer now* (inject into the current turn) and *Queue* (send after it).
+- The model and agent dropdowns now follow the selected session: each session keeps its own model and agent, and switching sessions restores them.
+
+### Fixed
+
+- Markdown rendering now supports tables (with column alignment), ordered and unordered lists, blockquotes, horizontal rules and strikethrough, so tables in responses are readable.
+
 ## [0.3.0] - 2026-11-13
 
 ### Added

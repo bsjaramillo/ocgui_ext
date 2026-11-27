@@ -28,6 +28,14 @@ export interface ChatMessage {
   parts: any[]
 }
 
+export interface PendingMessage {
+  id: string
+  text: string
+  delivery: "steer" | "queue"
+  files?: string[]
+  created?: number
+}
+
 export interface FileDiffInfo {
   file: string
   before: string
@@ -86,8 +94,16 @@ export type ServerMessage =
       model?: string
       agent?: string
     }
-  | { type: "session"; sessionId: string | null; messages: ChatMessage[]; sessions: SessionSummary[] }
+  | {
+      type: "session"
+      sessionId: string | null
+      messages: ChatMessage[]
+      sessions: SessionSummary[]
+      model?: string
+      agent?: string
+    }
   | { type: "messages"; messages: ChatMessage[] }
+  | { type: "queue"; items: PendingMessage[] }
   | { type: "sessions"; sessions: SessionSummary[] }
   | { type: "diffs"; diffs: FileDiffInfo[] }
   | { type: "forms"; forms: FormInfo[] }
@@ -108,6 +124,7 @@ export type ClientMessage =
   | { type: "abort" }
   | { type: "newSession" }
   | { type: "switchSession"; sessionId: string }
+  | { type: "cancelQueued"; id: string }
   | { type: "deleteSession"; sessionId: string }
   | { type: "renameSession"; sessionId: string; currentTitle?: string }
   | { type: "refreshDiffs" }

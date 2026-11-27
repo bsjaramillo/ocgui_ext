@@ -134,6 +134,108 @@ body {
   white-space: normal;
 }
 
+.part-text p {
+  margin: 0 0 8px;
+}
+
+.part-text p:last-child {
+  margin-bottom: 0;
+}
+
+.part-text h1,
+.part-text h2,
+.part-text h3,
+.part-text h4,
+.part-text h5,
+.part-text h6 {
+  margin: 10px 0 6px;
+  line-height: 1.25;
+}
+
+.part-text h1 {
+  font-size: 18px;
+}
+.part-text h2 {
+  font-size: 16px;
+}
+.part-text h3 {
+  font-size: 14px;
+}
+.part-text h4,
+.part-text h5,
+.part-text h6 {
+  font-size: 13px;
+}
+
+.part-text ul,
+.part-text ol {
+  margin: 4px 0 8px;
+  padding-left: 22px;
+}
+
+.part-text li {
+  margin: 2px 0;
+}
+
+.part-text blockquote {
+  margin: 6px 0;
+  padding: 2px 10px;
+  border-left: 3px solid var(--vscode-panel-border);
+  color: var(--vscode-descriptionForeground);
+}
+
+.part-text hr {
+  border: none;
+  border-top: 1px solid var(--vscode-panel-border);
+  margin: 10px 0;
+}
+
+.part-text a {
+  color: var(--vscode-textLink-foreground);
+}
+
+.part-text del {
+  opacity: 0.7;
+}
+
+.table-wrap {
+  margin: 6px 0;
+  overflow-x: auto;
+}
+
+.part-text table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 12px;
+}
+
+.part-text th,
+.part-text td {
+  border: 1px solid var(--vscode-panel-border);
+  padding: 4px 8px;
+  text-align: left;
+  vertical-align: top;
+}
+
+.part-text th {
+  background: var(--vscode-editorWidget-background, rgba(127, 127, 127, 0.16));
+  font-weight: 600;
+}
+
+.part-text tbody tr:nth-child(even) td {
+  background: rgba(127, 127, 127, 0.06);
+}
+
+.part-text .align-center {
+  text-align: center;
+}
+.part-text .align-right {
+  text-align: right;
+}
+.part-text .align-left {
+  text-align: left;
+}
+
 .part-reasoning {
   border-left: 2px solid var(--vscode-panel-border);
   padding-left: 8px;
@@ -554,6 +656,74 @@ a {
   color: var(--vscode-button-foreground);
   background: var(--vscode-button-background);
   border-color: var(--vscode-button-background);
+}
+
+#queue {
+  border-top: 1px dashed var(--vscode-panel-border);
+  padding: 6px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 120px;
+  overflow-y: auto;
+}
+
+.queue-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--vscode-descriptionForeground);
+}
+
+.queue-badge {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border: 1px solid var(--vscode-panel-border);
+  border-radius: 8px;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.queue-badge.steer {
+  color: var(--vscode-charts-yellow, #d7ba7d);
+}
+
+.queue-badge.queue {
+  color: var(--vscode-charts-blue, #75beff);
+}
+
+.queue-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.queue-remove {
+  flex: 0 0 auto;
+  padding: 0 4px;
+  border: none;
+  background: transparent;
+  color: var(--vscode-descriptionForeground);
+  cursor: pointer;
+  font-size: 13px;
+  line-height: 1;
+}
+
+.queue-remove:hover {
+  color: var(--vscode-foreground);
+}
+
+.delivery-select {
+  padding: 2px 4px;
+  border: 1px solid var(--vscode-dropdown-border, var(--vscode-panel-border));
+  border-radius: 4px;
+  color: var(--vscode-dropdown-foreground);
+  background: var(--vscode-dropdown-background);
+  font-size: 11px;
 }
 
 #thinking {

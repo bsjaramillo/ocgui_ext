@@ -267,6 +267,21 @@ export class OpenCodeApi {
     })
   }
 
+  async listInbox(sessionID: string): Promise<any[]> {
+    const res = await this.request<{ data: any[] }>(
+      "GET",
+      `/api/session/${encodeURIComponent(sessionID)}/inbox`,
+    )
+    return res.data ?? []
+  }
+
+  async removeInboxItem(sessionID: string, inboxID: string): Promise<void> {
+    await this.request<void>(
+      "DELETE",
+      `/api/session/${encodeURIComponent(sessionID)}/inbox/${encodeURIComponent(inboxID)}`,
+    )
+  }
+
   async interrupt(sessionID: string): Promise<void> {
     await this.request<void>("POST", `/api/session/${encodeURIComponent(sessionID)}/interrupt`)
   }

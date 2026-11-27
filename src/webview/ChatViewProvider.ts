@@ -128,6 +128,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       case "switchSession":
         void this.controller?.switchSession(msg.sessionId)
         break
+      case "cancelQueued":
+        void this.controller?.cancelQueued(msg.id)
+        break
       case "deleteSession":
         void this.controller?.deleteSession(msg.sessionId)
         break
@@ -335,6 +338,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 
     <main id="messages"></main>
 
+    <div id="queue" class="hidden"></div>
+
     <div id="thinking" class="hidden">
       <span class="spinner"></span>
       <span id="thinking-label">OpenCode is thinking…</span>
@@ -348,6 +353,10 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       <textarea id="input" rows="3" placeholder="Ask OpenCode… (Enter to send, Shift+Enter for newline)"></textarea>
       <div class="composer-actions">
         <button id="attach" class="icon-btn" title="Attach files">&#128206;</button>
+        <select id="delivery-select" class="delivery-select" title="How to deliver messages while OpenCode is working">
+          <option value="steer">Steer now</option>
+          <option value="queue">Queue</option>
+        </select>
         <button id="send">Send</button>
         <button id="stop" class="hidden">Stop</button>
       </div>

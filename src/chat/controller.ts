@@ -1,5 +1,5 @@
 import * as vscode from "vscode"
-import type { OpenCodeApi, ApiEvent, ModelRef } from "../server/api"
+import type { OpenCodeApi, ApiEvent, ModelRef, SessionInfo } from "../server/api"
 import type {
   Attachment,
   ChatMessage,
@@ -33,6 +33,7 @@ export class ChatController {
   private busy = false
   private model?: string
   private agent?: string
+  private defaultModel?: string
   private reloadTimer?: NodeJS.Timeout
   private formTimer?: NodeJS.Timeout
 
@@ -49,23 +50,26 @@ export class ChatController {
   }
 
   async init(opts: InitOptions): Promise<void> {
-    this.model = opts.model || undefined
-    this.agent = opts.agent || undefined
-
     const agents = await this.loadAgents()
     const models = await this.loadModels()
     const sessions = await this.loadSessions()
     const discovered = await this.loadDefaultModel()
-    this.model = opts.model || discovered || undefined
+    this.defaultModel = discovered
 
     const existing = sessions[0]?.id ?? null
     let sessionId: string | null = existing
     if (!existing) {
+      this.model = opts.model || discovered || undefined
+      this.agent = opts.agent || undefined
       const created = await this.createSession()
       if (created) {
-        sessionId = created
-        sessions.unshift({ id: created, title: "New session", updated: Date.now() })
+        sessionId = created.id
+        sessions.unshift({ id: created.id, title: "New session", updated: Date.now() })
+        this.applyCreatedSelection(created)
       }
+    } else {
+      const info = await this.getSessionInfo(existing)
+      this.applySelection(info, opts)
     }
     this.sessionId = sessionId
 
@@ -73,7 +77,8 @@ export class ChatController {
 
     this.log(
       `[init] directory=${this.options.directory} agents=${agents.length} models=${models.length} ` +
-        `sessions=${sessions.length} sessionId=${sessionId ?? "none"} model=${this.model ?? "default"}`,
+        `sessions=${sessions.length} sessionId=${sessionId ?? "none"} model=${this.model ?? "default"} ` +
+        `agent=${this.agent ?? "default"}`,
     )
 
     this.emit({
@@ -90,6 +95,7 @@ export class ChatController {
 
     await this.loadDiffs()
     await this.loadForms()
+    await this.loadQueue()
     void this.subscribe()
   }
 
@@ -108,9 +114,17 @@ export class ChatController {
         })
         return
       }
-      this.sessionId = created
+      this.sessionId = created.id
+      this.applyCreatedSelection(created)
       const sessions = await this.loadSessions()
-      this.emit({ type: "session", sessionId: created, messages: [], sessions })
+      this.emit({
+        type: "session",
+        sessionId: created.id,
+        messages: [],
+        sessions,
+        model: this.model,
+        agent: this.agent,
+      })
     }
     const files = (attachments ?? []).map((a) => ({ uri: a.url, name: a.filename }))
     const wasBusy = this.busy
@@ -122,6 +136,7 @@ export class ChatController {
     try {
       await this.api.prompt(this.sessionId, { text: this.buildPrompt(text, context), files, delivery })
       this.log("[prompt] accepted")
+      await this.loadQueue()
       await this.reloadMessages()
     } catch (err: any) {
       this.log(`[prompt] failed: ${String(err?.message ?? err)}`)
@@ -144,22 +159,41 @@ export class ChatController {
   }
 
   async newSession(): Promise<void> {
-    const id = await this.createSession()
-    if (!id) return
-    this.sessionId = id
+    const session = await this.createSession()
+    if (!session) return
+    this.sessionId = session.id
+    this.applyCreatedSelection(session)
     const sessions = await this.loadSessions()
-    this.emit({ type: "session", sessionId: id, messages: [], sessions })
+    this.emit({
+      type: "session",
+      sessionId: session.id,
+      messages: [],
+      sessions,
+      model: this.model,
+      agent: this.agent,
+    })
     await this.loadDiffs()
     await this.loadForms()
+    await this.loadQueue()
   }
 
   async switchSession(id: string): Promise<void> {
     this.sessionId = id
     const messages = await this.loadMessages(id)
     const sessions = await this.loadSessions()
-    this.emit({ type: "session", sessionId: id, messages, sessions })
+    const info = await this.getSessionInfo(id)
+    this.applySelection(info)
+    this.emit({
+      type: "session",
+      sessionId: id,
+      messages,
+      sessions,
+      model: this.model,
+      agent: this.agent,
+    })
     await this.loadDiffs()
     await this.loadForms()
+    await this.loadQueue()
   }
 
   async deleteSession(id: string): Promise<void> {
@@ -174,9 +208,19 @@ export class ChatController {
       const next = sessions[0]?.id ?? null
       this.sessionId = next
       const messages = next ? await this.loadMessages(next) : []
-      this.emit({ type: "session", sessionId: next, messages, sessions })
+      const info = next ? await this.getSessionInfo(next) : undefined
+      this.applySelection(info)
+      this.emit({
+        type: "session",
+        sessionId: next,
+        messages,
+        sessions,
+        model: this.model,
+        agent: this.agent,
+      })
       await this.loadDiffs()
       await this.loadForms()
+      await this.loadQueue()
     } else {
       this.emit({ type: "sessions", sessions })
     }
@@ -261,8 +305,18 @@ export class ChatController {
     }
   }
 
+  async cancelQueued(id: string): Promise<void> {
+    if (!this.sessionId) return
+    try {
+      await this.api.removeInboxItem(this.sessionId, id)
+    } catch (err: any) {
+      this.emit({ type: "error", message: this.errorMessage(err) })
+    }
+    await this.loadQueue()
+  }
+
   setModel(model: string): void {
-    this.model = model || undefined
+    this.model = model || this.defaultModel || undefined
     const ref = this.parseModel()
     if (ref && this.sessionId) {
       void this.api.switchModel(this.sessionId, ref).catch(() => undefined)
@@ -290,6 +344,29 @@ export class ChatController {
     const idx = this.model.indexOf("/")
     if (idx <= 0) return undefined
     return { providerID: this.model.slice(0, idx), id: this.model.slice(idx + 1) }
+  }
+
+  private async getSessionInfo(id: string): Promise<SessionInfo | undefined> {
+    try {
+      return await this.api.getSession(id)
+    } catch {
+      return undefined
+    }
+  }
+
+  private applySelection(
+    info: SessionInfo | undefined,
+    fallback?: { model?: string; agent?: string },
+  ): void {
+    this.model = info?.model
+      ? `${info.model.providerID}/${info.model.id}`
+      : fallback?.model || this.defaultModel || undefined
+    this.agent = info?.agent || fallback?.agent || undefined
+  }
+
+  private applyCreatedSelection(info: SessionInfo | undefined): void {
+    if (info?.model) this.model = `${info.model.providerID}/${info.model.id}`
+    if (info?.agent) this.agent = info.agent
   }
 
   private async loadAgents(): Promise<string[]> {
@@ -344,7 +421,7 @@ export class ChatController {
     }
   }
 
-  private async createSession(): Promise<string | null> {
+  private async createSession(): Promise<SessionInfo | null> {
     try {
       const session = await this.api.createSession({
         directory: this.options.directory,
@@ -353,7 +430,7 @@ export class ChatController {
         model: this.parseModel(),
       })
       this.log(`[session] created ${session?.id ?? "none"}`)
-      return session?.id ?? null
+      return session ?? null
     } catch (err: any) {
       this.log(`[session] create failed: ${String(err?.message ?? err)}`)
       this.emit({ type: "error", message: String(err?.message ?? err) })
@@ -384,6 +461,32 @@ export class ChatController {
     try {
       const forms = await this.api.listForms(this.sessionId)
       this.emit({ type: "forms", forms })
+    } catch {
+      // ignore
+    }
+  }
+
+  private async loadQueue(): Promise<void> {
+    if (!this.sessionId) {
+      this.emit({ type: "queue", items: [] })
+      return
+    }
+    try {
+      const items = await this.api.listInbox(this.sessionId)
+      this.emit({
+        type: "queue",
+        items: items
+          .filter((item) => item && item.type === "user")
+          .map((item) => ({
+            id: item.id,
+            text: item.payload?.text ?? "",
+            delivery: item.delivery === "steer" ? "steer" : "queue",
+            files: (item.payload?.files ?? []).map(
+              (file: any) => file?.name ?? file?.source?.uri ?? "file",
+            ),
+            created: item.time?.created,
+          })),
+      })
     } catch {
       // ignore
     }
@@ -451,6 +554,7 @@ export class ChatController {
     ) {
       this.setBusy(false)
       void this.loadDiffs()
+      void this.loadQueue()
     }
 
     if (data.error) {
@@ -481,6 +585,10 @@ export class ChatController {
       void this.loadForms()
     }
 
+    if (type.startsWith("session.inbox.")) {
+      void this.loadQueue()
+    }
+
     if (sessionID) this.scheduleReload()
   }
 
@@ -488,21 +596,25 @@ export class ChatController {
     if (this.busy === busy) return
     this.busy = busy
     this.emit({ type: "busy", busy })
-    if (busy) this.startFormPolling()
-    else this.stopFormPolling()
+    if (busy) this.startPolling()
+    else this.stopPolling()
   }
 
-  private startFormPolling(): void {
+  private startPolling(): void {
     if (this.formTimer) return
-    this.formTimer = setInterval(() => void this.loadForms(), 2000)
+    this.formTimer = setInterval(() => {
+      void this.loadForms()
+      void this.loadQueue()
+    }, 2000)
   }
 
-  private stopFormPolling(): void {
+  private stopPolling(): void {
     if (this.formTimer) {
       clearInterval(this.formTimer)
       this.formTimer = undefined
     }
     void this.loadForms()
+    void this.loadQueue()
   }
 
   private log(message: string): void {
